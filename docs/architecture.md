@@ -10,7 +10,7 @@ followers. The hero game is **multiplayer**, backed by a Cloudflare Worker +
 Durable Object (see below and [decisions.md](./decisions.md) #14).
 
 The repo is a **pnpm workspace** with three packages: `client` (the Vite site,
-on Vercel), `server` (the Cloudflare Worker + Durable Object, at
+on Cloudflare Workers), `server` (the Cloudflare Worker + Durable Object, at
 `game.koalacub.club`), and `shared` (`@koala/shared`, the multiplayer wire
 protocol imported by both).
 
@@ -23,7 +23,7 @@ protocol imported by both).
   major dropped brand icons (Instagram, Github) that we use.
 - **vite-imagetools** (+ sharp) for build-time responsive images.
 - **Node 24**, **pnpm 10** (pinned via the `packageManager` field so
-  `pnpm/action-setup` and Vercel resolve the right version). **pnpm workspace**
+  `pnpm/action-setup` resolves the right version). **pnpm workspace**
   (`client` / `server` / `shared`).
 - **Backend:** Cloudflare **Workers + Durable Objects** (`server/`) for the
   multiplayer park; tested in real `workerd` via `@cloudflare/vitest-pool-workers`.
@@ -32,10 +32,13 @@ protocol imported by both).
 
 ```
 pnpm-workspace.yaml     # workspace: client + server + shared
-client/                 # the Vite SPA (deployed to Vercel; Root Directory = client)
+client/                 # the Vite SPA (served by the koala-web Worker; CI deploys)
   index.html            # SPA shell; SEO/OG/PWA meta; fonts. <noscript> injected at build.
   vite.config.ts        # plugins: react, tailwind, imagetools, + crawlableContent() (noscript)
-  vercel.json           # framework/build + git.deploymentEnabled.main=false (CI deploys)
+  wrangler.jsonc        # the koala-web Worker: assets from dist/, routes www + bare domain
+  worker.js             # the Worker: redirects (address.js), missing /assets/* → 404
+  address.js            # the site's addresses + redirect rule (HTTPS, bare domain → www)
+  public/_headers       # HSTS, nosniff, immutable /assets/*
   src/
     pages/Home.tsx      # the entire page: hero(game) + feed + club + footer
     components/
@@ -106,13 +109,19 @@ each client downloads only the size it needs. See
   get the build-time `<noscript>` (see [decisions.md](./decisions.md), SEO).
 - **PWA:** installable via `public/manifest.webmanifest` + `public/sw.js`
   (network-first for navigations, cache-first for assets).
-- **Deploy:** both halves ship from `main` via GitHub Actions, not Vercel's git
-  auto-deploy (disabled in `client/vercel.json`). The `deploy` job builds +
-  deploys the client to Vercel (Root Directory = `client`); the `deploy-server`
-  job runs `wrangler deploy` for the Worker (`CLOUDFLARE_API_TOKEN` secret +
-  `account_id` in `wrangler.jsonc`). Both are gated on the checks below.
-  Canonical/OG/sitemap use `https://www.koalacub.club`; the apex→www redirect and
-  the two `VITE_GAME_*` env vars are configured in the Vercel dashboard.
+- **Deploy:** both halves ship from `main` via GitHub Actions, and nothing
+  else deploys. The `deploy` job builds the client with the game server's
+  address (`VITE_GAME_*`, set in the job) and runs `wrangler deploy` for the
+  `koala-web` Worker (`client/wrangler.jsonc`): Workers assets on Workers routes
+  for `www.koalacub.club` and `koalacub.club`, whose `worker.js` redirects the
+  bare domain to www. The `deploy-server` job runs `wrangler deploy` for the
+  game Worker. Both use the `CLOUDFLARE_API_TOKEN` secret + `account_id` in
+  their `wrangler.jsonc`, and are gated on the checks below. Each same-repo pull
+  request gets a Preview (`preview` job) at
+  `https://pr-<number>-koala-web.rovira.workers.dev`, which plays solo.
+  Canonical/OG/sitemap use `https://www.koalacub.club`; `client/src/hosting.test.ts`
+  holds the hosting config, the redirect and the analytics tag to that.
 - **CI:** GitHub Actions runs lint, typecheck, format-check, unit tests
   (client + the `workerd` server suite), build, and Playwright e2e on push/PR to
-  `main` (Node 24), then the two deploy jobs on `main`.
+  `main` (Node 24), then the two deploy jobs on `main`; `live-site.yml` checks the
+  served site daily (one analytics tag, compressed HTML, bare domain → www).

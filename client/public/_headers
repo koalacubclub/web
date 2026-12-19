@@ -1,0 +1,10 @@
+# The headers every answer from the build carries, read by Workers assets (wrangler.jsonc). Vite
+# copies this file into dist/ as it is. Nothing here may say `no-transform`: Cloudflare compresses
+# pages on the way out only without it (src/hosting.test.ts, .github/workflows/live-site.yml).
+/*
+  Strict-Transport-Security: max-age=63072000
+  X-Content-Type-Options: nosniff
+
+# Vite names these files by their content, so a changed file has a new name.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

@@ -1,17 +1,17 @@
 # Multiplayer deploy runbook
 
-> **Status (2026-07-03):** Cloudflare backend is DEPLOYED and verified live.
 > Worker `koala-game` serves `https://game.koalacub.club` (custom domain, no
 > workers.dev route). `SESSION_SECRET` is set. Account workers.dev subdomain
-> registered as `rovira`. **Remaining: the Vercel side (section 2).**
+> registered as `rovira`.
 
 The multiplayer backend is a **Cloudflare Worker + Durable Object** in `server/`.
-The frontend stays on **Vercel** (`client/`). They share the wire protocol in
+The frontend is the `koala-web` Worker (`client/`, see
+[architecture.md](./architecture.md), Deploy). They share the wire protocol in
 `shared/`. This is a `pnpm` workspace: `client` + `server` + `shared`.
 
 Everything below is verified locally (9 Durable Object tests in real `workerd`,
 client tests, a 3-player headless relay smoke, and a 2-player browser check).
-The steps that remain are account-bound (Cloudflare login, DNS, Vercel settings).
+The steps below are account-bound (Cloudflare login, DNS).
 
 ## What each piece does
 
@@ -40,31 +40,16 @@ pnpm exec wrangler deploy --env production
 ### DNS prerequisite for `game.koalacub.club`
 
 `server/wrangler.jsonc` binds the production Worker to the custom domain
-`game.koalacub.club`. **A custom domain requires the `koalacub.club` zone to be
-on Cloudflare.** Two options:
+`game.koalacub.club`. The `koalacub.club` zone is on Cloudflare, so the
+`custom_domain` route provisions the subdomain + TLS on deploy.
 
-- **If the zone is on Cloudflare:** the `custom_domain` route provisions the
-  subdomain + TLS automatically on deploy. Nothing else to do.
-- **If DNS is elsewhere (e.g. Vercel):** either move the `koalacub.club` zone to
-  Cloudflare, **or** for a quick live test, remove the `routes` block from the
-  `production` env in `wrangler.jsonc`, deploy, and use the printed
-  `*.workers.dev` URL as the backend (set the Vercel env vars to that URL and
-  add it to `ALLOWED_ORIGINS`... note CORS uses the _frontend_ origin, which
-  stays `https://www.koalacub.club`, so only the client env URLs change).
+## 2. The site's game URLs
 
-## 2. Vercel frontend
-
-Because the app moved into `client/`:
-
-1. **Project Settings → General → Root Directory → `client`.** Do this _before_
-   `feat/multiplayer` reaches the production branch, or the build breaks (there's
-   no app at the repo root anymore). The `installCommand` in `client/vercel.json`
-   already filters to only the client + shared packages (never the server).
-2. **Project Settings → Environment Variables** (Production):
-   - `VITE_GAME_HTTP_URL = https://game.koalacub.club`
-   - `VITE_GAME_WS_URL = wss://game.koalacub.club`
-     (Use the `workers.dev` URL instead if you took that option above.)
-3. Merge `feat/multiplayer` → `main` (or push it) to trigger the deploy.
+The site connects to the backend at the address baked into its build:
+`VITE_GAME_HTTP_URL = https://game.koalacub.club` and
+`VITE_GAME_WS_URL = wss://game.koalacub.club`, set in CI's `deploy` job
+(`.github/workflows/ci.yml`). The server lets in only the origins in its
+`ALLOWED_ORIGINS`; `client/src/hosting.test.ts` checks the two agree.
 
 ## 3. Verify live
 

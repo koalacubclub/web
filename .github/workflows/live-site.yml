@@ -1,0 +1,72 @@
+name: Live site
+
+# What the build can't see: www.koalacub.club as Cloudflare serves it. The koalacub.club zone's
+# Web Analytics must stay on JS Snippet installation (docs/decisions.md, #14): were it to inject
+# its own beacon, every page would be counted twice. A page must reach a browser compressed, which
+# a `no-transform` anywhere would stop. The bare domain must keep redirecting to www. Runs every
+# day, by hand, and when CI on main has finished (its deploy job is the last to end).
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+# One check at a time: a newer push's supersedes an older one's.
+concurrency:
+  group: live-site
+  cancel-in-progress: true
+
+jobs:
+  served:
+    name: served pages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # After CI, only when it deployed: a failed run deployed nothing new to check.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    steps:
+      - name: One analytics beacon, HTML compressed, bare domain to www
+        run: |
+          set -euo pipefail
+          ua='Mozilla/5.0 (compatible; koalacub-live-site-check)'
+          failed=0
+          for url in https://www.koalacub.club/ https://www.koalacub.club/some/deep/link; do
+            if ! answer=$(curl -sS --retry 3 --retry-all-errors -A "$ua" -H 'Accept: text/html' \
+              --compressed -o page.html -w '%{http_code} %header{content-encoding}' "$url"); then
+              echo "::error::$url could not be reached"
+              failed=1
+              continue
+            fi
+            status=${answer%% *}
+            encoding=${answer#* }
+            beacons=$(tr '\n' ' ' < page.html | { grep -oE "<script[^>]*src=[\"'][^\"']*static\.cloudflareinsights\.com/beacon\.min\.js" || true; } | wc -l | tr -d ' ')
+            echo "$url: $status, content-encoding '${encoding:-none}', $beacons analytics beacon(s)"
+            if [ "$status" != 200 ]; then
+              echo "::error::$url answered $status, not 200"
+              failed=1
+              continue
+            fi
+            case "$encoding" in
+              gzip | br | zstd) ;;
+              *)
+                echo "::error::$url is served with content-encoding '${encoding:-none}', not compressed"
+                failed=1
+                ;;
+            esac
+            if [ "$beacons" -ne 1 ]; then
+              echo "::error::$url loads the analytics beacon $beacons times, not once: is the zone's Web Analytics injecting its own?"
+              failed=1
+            fi
+          done
+          location=$(curl -sS -o /dev/null -A "$ua" -w '%{http_code} %{redirect_url}' 'https://koalacub.club/x?y=1')
+          echo "https://koalacub.club/x?y=1: $location"
+          if [ "$location" != '308 https://www.koalacub.club/x?y=1' ]; then
+            echo "::error::the bare domain answered '$location', not a 308 to www keeping path and query"
+            failed=1
+          fi
+          exit "$failed"

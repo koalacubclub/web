@@ -82,6 +82,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      - name: Check the Worker config (no deploy)
+        # Fails on an unknown key or a bad assets/routes block in client/wrangler.jsonc, on
+        # every pull request, forks included, with no credential.
+        run: pnpm --filter @koala/client exec wrangler deploy --dry-run
 
   e2e:
     # Playwright functional tests — boots the app via playwright.config.ts's
@@ -109,11 +113,42 @@ jobs:
           path: client/playwright-report/
           retention-days: 7
 
+  preview:
+    # A Preview of each pull request from this repository, on Cloudflare: the build, uploaded as
+    # a version of the `koala-web` Worker (client/wrangler.jsonc) that production does not serve,
+    # at https://pr-<number>-koala-web.rovira.workers.dev (marked noindex by Cloudflare). Forks
+    # get no Preview: their runs have no secrets. Built without the game server's address, so a
+    # Preview plays solo: the server lets in only the site's own origins (ALLOWED_ORIGINS).
+    name: preview
+    needs: [build]
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      ALIAS: pr-${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Upload the Preview
+        run: |
+          set -euo pipefail
+          pnpm --filter @koala/client exec wrangler versions upload \
+            --preview-alias "$ALIAS" --message "PR #${{ github.event.pull_request.number }}" | tee upload.log
+          url=$(grep -oE 'https://[^ ]*\.workers\.dev' upload.log | grep -- "$ALIAS-" | head -1 || true)
+          echo "Preview: ${url:-see the log above}" >> "$GITHUB_STEP_SUMMARY"
+
   deploy:
-    # Production deploy to Vercel — gated on every check above. Vercel's own
-    # git auto-deploy for main is disabled (vercel.json → git.deploymentEnabled),
-    # so production only ships from here, after static + test + build + e2e pass.
-    # PR/branch preview deploys still happen via Vercel's git integration.
+    # Production deploy of the site to Cloudflare Workers (client/wrangler.jsonc): the build,
+    # served as Workers assets on www.koalacub.club and koalacub.club (which redirects to www).
+    # Gated on every check above, main-push only, so site and game server ship together from
+    # main. The game server's address is baked into the build here; without it the game runs
+    # solo. Requires the repo secret CLOUDFLARE_API_TOKEN, as deploy-server does.
     name: deploy (production)
     needs: [static, test, build, e2e]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -122,9 +157,9 @@ jobs:
       name: production
       url: https://www.koalacub.club
     env:
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      VITE_GAME_HTTP_URL: https://game.koalacub.club
+      VITE_GAME_WS_URL: wss://game.koalacub.club
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
@@ -132,16 +167,14 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - name: Pull Vercel project settings
-        run: pnpm dlx vercel@latest pull --yes --environment=production --token="$VERCEL_TOKEN"
-      - name: Build with Vercel
-        run: pnpm dlx vercel@latest build --prod --token="$VERCEL_TOKEN"
-      - name: Deploy prebuilt output to Vercel
-        run: pnpm dlx vercel@latest deploy --prebuilt --prod --token="$VERCEL_TOKEN"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Deploy the site with Wrangler
+        run: pnpm --filter @koala/client exec wrangler deploy
 
   deploy-server:
     # Production deploy of the Cloudflare Worker + Durable Object (the multiplayer
-    # backend at game.koalacub.club). Mirrors the Vercel deploy: gated on all
+    # backend at game.koalacub.club). Mirrors the site's deploy: gated on all
     # checks, main-push only, so backend and frontend ship together from main.
     # Requires the repo secret CLOUDFLARE_API_TOKEN (account_id is in
     # server/wrangler.jsonc). SESSION_SECRET persists across deploys, so it is
