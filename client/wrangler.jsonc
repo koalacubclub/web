@@ -1,0 +1,44 @@
+// www.koalacub.club on Cloudflare Workers: the static build (dist/), served as Workers assets,
+// behind a small script (worker.js) that sends plain HTTP to HTTPS and the bare domain to www.
+//
+// Deployed from CI only (.github/workflows/ci.yml): the `deploy` job runs `wrangler deploy` on
+// pushes to main, after static + test + build + e2e pass, with the game URLs baked into the
+// build; the `preview` job uploads each same-repo pull request as a Preview version. Both use the
+// CLOUDFLARE_API_TOKEN repo secret, as the game server's deploy does. Nothing else deploys.
+//
+// Locally: `pnpm --filter @koala/client build && pnpm --filter @koala/client exec wrangler dev`.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "koala-web",
+  // Account is not secret; it lets CI deploy with just a CLOUDFLARE_API_TOKEN.
+  "account_id": "7e5c2ad6e64b556dc2de01c38e0af1e4",
+  "main": "./worker.js",
+  "compatibility_date": "2026-12-01",
+  // The addresses production answers on: Workers routes in the koalacub.club zone. A route
+  // answers only for a proxied DNS record of its name, before anything the record points at.
+  // Not custom domains: Cloudflare will not put one on a name that already has a record, so
+  // taking a name over would mean deleting its record first, and every resolver that asked in
+  // between would be told it does not exist. A record turned proxied in place switches at once.
+  // www is the site's one address (index.html's canonical link); the bare domain redirects to it
+  // (worker.js). Both are pinned by src/hosting.test.ts.
+  "routes": [
+    { "pattern": "www.koalacub.club/*", "zone_name": "koalacub.club" },
+    { "pattern": "koalacub.club/*", "zone_name": "koalacub.club" },
+  ],
+  // Production answers on its routes, not on workers.dev. Each uploaded version, a pull
+  // request's Preview among them, also has a preview address on workers.dev
+  // (https://pr-<number>-koala-web.rovira.workers.dev), which Cloudflare marks noindex.
+  "workers_dev": false,
+  "preview_urls": true,
+  // `wrangler dev` hands the script the first route's address; over HTTPS, as production answers.
+  "dev": { "upstream_protocol": "https" },
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    // The script sees every request first, so HTTP and the bare domain are redirected, and a
+    // built file that does not exist is a 404 rather than the app.
+    "run_worker_first": true,
+    // The site is one page: an address with no file gets index.html, with a 200.
+    "not_found_handling": "single-page-application",
+  },
+}

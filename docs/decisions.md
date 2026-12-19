@@ -13,7 +13,7 @@ real content at build time (`crawlableContent()` in `vite.config.ts`), generated
 from the shared data modules.
 
 **Why not SSR/prerender:** needs a headless browser at build (fragile on
-CI/Vercel), and risks the `window`-dependent `<canvas>` game. The `<noscript>`
+CI), and risks the `window`-dependent `<canvas>` game. The `<noscript>`
 gives crawlers the full feed + follower list + links with none of that cost.
 
 ## 2. `src/data/*.ts` are the single source of truth
@@ -83,9 +83,11 @@ for assets.
 ## 10. `www` canonical + AI-crawler-friendly robots
 
 Canonical/OG/Twitter/sitemap all use `https://www.koalacub.club`. `robots.txt`
-explicitly `Allow`s the major AI/search bots. The apex→www redirect lives in the
-**Vercel dashboard**, not the repo — if the canonical host ever changes, update
-`index.html`, `robots.txt`, and `sitemap.xml` together.
+explicitly `Allow`s the major AI/search bots. The apex→www redirect is
+`client/worker.js` (308, path and query kept) — if the canonical host ever
+changes, update `worker.js`, `wrangler.jsonc`'s routes, `index.html`,
+`robots.txt` and `sitemap.xml` together; `client/src/hosting.test.ts` fails
+until they agree.
 
 ## 11. Food is procedural basic-shape art (no PNG pipeline)
 
@@ -123,12 +125,12 @@ backgrounded tab can't teleport the cat on resume. The loop also **pauses** when
 tab is hidden or the hero is scrolled out of view (a scroll check, since the fixed
 hero always intersects the viewport). See [game.md](./game.md).
 
-## 14. Multiplayer on Cloudflare (Worker + Durable Object), frontend stays on Vercel
+## 14. Multiplayer on Cloudflare (Worker + Durable Object); the site on Cloudflare too
 
 The park is a shared world: every visitor is a koala and sees the others move in
 real time. The backend is a **Cloudflare Worker + one Durable Object**
-(`server/`, at `game.koalacub.club`); the site stays a Vite SPA on Vercel
-(`client/`). The repo is a pnpm workspace: `client` + `server` +
+(`server/`, at `game.koalacub.club`); the site is a Vite SPA served by its own
+Worker, `koala-web` (`client/`). The repo is a pnpm workspace: `client` + `server` +
 `shared` (the wire protocol, imported by both).
 
 **Why a Durable Object, not a Node server or a plain Worker.** A Worker is
@@ -164,10 +166,19 @@ players** + persisted in SQLite with a server TTL. Food and placed items spawn/
 expire via lazy top-up on player traffic (still no tick). The client never
 reports points or spends locally — it renders server state and sends actions.
 
-**Deploy.** Both halves ship from `main` via CI (Vercel git auto-deploy is off —
-see the `deploy` and `deploy-server` jobs). `wrangler deploy` uses
-`account_id` from `wrangler.jsonc` + the `CLOUDFLARE_API_TOKEN` repo secret;
-`SESSION_SECRET` is a Worker secret that persists across deploys.
+**Deploy.** Both halves ship from `main` via CI (the `deploy` and
+`deploy-server` jobs), each with `wrangler deploy`, which uses `account_id` from
+its `wrangler.jsonc` + the `CLOUDFLARE_API_TOKEN` repo secret; `SESSION_SECRET`
+is a Worker secret that persists across deploys. One host for both halves: one
+account, one token, one deploy tool. The site answers on Workers routes (not
+custom domains), because Cloudflare won't attach a custom domain to a name that
+already has a DNS record; a route takes over a record switched to proxied, with
+no moment where the name doesn't resolve.
+
+**Analytics.** Cloudflare Web Analytics (visits + Core Web Vitals, no cookies):
+one tag in `client/index.html`, the koalacub.club zone's site set to JS Snippet
+installation so Cloudflare injects nothing itself. EU visitors are counted
+(snippet mode can't exclude them; the data holds no personal information).
 
 ## 15. Score is a coin wallet spent in a shop, bridged by a store singleton
 

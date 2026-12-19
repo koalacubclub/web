@@ -70,5 +70,7 @@ The `@/` import alias maps to `src/`. See [`docs/architecture.md`](./docs/archit
 - **CI:** GitHub Actions runs lint, typecheck, format-check, unit tests, build,
   and Playwright e2e on every push/PR to `main` (Node 24). `main` is often busy —
   rebase before pushing, or use a feature branch + PR.
-- **Deploy:** Vercel (Vite SPA, catch-all rewrite to `index.html`; apex→www
-  redirect is set in the Vercel dashboard).
+- **Deploy:** Cloudflare Workers, from CI on `main` (`client/wrangler.jsonc`):
+  the Vite build as Workers assets, every address without a file answered with
+  `index.html`; `client/worker.js` redirects `koalacub.club` to www. Analytics:
+  Cloudflare Web Analytics, one tag in `client/index.html`.

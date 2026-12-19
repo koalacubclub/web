@@ -30,5 +30,5 @@ test-results
 *.njsproj
 *.sln
 *.sw?
-.vercel
+.wrangler
 .env*
