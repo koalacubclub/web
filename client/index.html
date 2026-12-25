@@ -63,11 +63,13 @@
     </noscript>
     <!-- Cloudflare Web Analytics (visits + Core Web Vitals; no cookies). The koalacub.club zone's
          site is on JS Snippet installation, so this tag is the only one: src/hosting.test.ts and
-         .github/workflows/live-site.yml check there is exactly one. -->
+         .github/workflows/live-site.yml check there is exactly one.
+         `spa: false`: a move inside the page is not one more page view. Remove it if the site starts
+         changing pages without loading them. -->
     <script
       type="module"
       src="https://static.cloudflareinsights.com/beacon.min.js"
-      data-cf-beacon='{"token": "8248a96d7eb64ba582bb2bb962fccaeb"}'
+      data-cf-beacon='{"token": "8248a96d7eb64ba582bb2bb962fccaeb", "spa": false}'
     ></script>
   </head>
   <body>
