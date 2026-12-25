@@ -175,7 +175,10 @@ describe('hosting', () => {
       ),
     ]
     expect(tags).toHaveLength(1)
-    expect(tags[0][0]).toContain(`"token": "${ANALYTICS_TOKEN}"`)
+    // spa: a move inside the page is not one more page view.
+    expect(tags[0][0]).toContain(
+      `{"token": "${ANALYTICS_TOKEN}", "spa": false}`,
+    )
   })
 
   test("the deploy bakes in the game server's address, which lets the site in", () => {
